@@ -3,6 +3,7 @@ import Foundation
 
 private extension Notification.Name {
     static let showDailyNoteWindow = Notification.Name("com.nar.daily-note-window.show")
+    static let toggleDailyNoteWindow = Notification.Name("com.nar.daily-note-window.toggle")
 }
 
 @MainActor
@@ -34,7 +35,13 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
 
         if existing != nil {
             StartupTrace.append("terminating as duplicate")
-            if arguments.contains("--show") {
+            if arguments.contains("--toggle") {
+                DistributedNotificationCenter.default().postNotificationName(
+                    .toggleDailyNoteWindow,
+                    object: nil,
+                    deliverImmediately: true
+                )
+            } else if arguments.contains("--show") {
                 DistributedNotificationCenter.default().postNotificationName(
                     .showDailyNoteWindow,
                     object: nil,
@@ -49,6 +56,12 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
             self,
             selector: #selector(showFromNotification(_:)),
             name: .showDailyNoteWindow,
+            object: nil
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(toggleFromNotification(_:)),
+            name: .toggleDailyNoteWindow,
             object: nil
         )
 
@@ -72,7 +85,7 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
         if isPackagedApp || arguments.contains("--enable-global-shortcut") {
             let monitor = GlobalOptionMonitor { [weak self] in
                 self?.recordShortcutTrigger()
-                self?.showDailyNote()
+                self?.toggleDailyNote()
             }
             let status = monitor.start(promptForPermission: true)
             self.monitor = monitor
@@ -95,7 +108,9 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
-        if arguments.contains("--show") {
+        if arguments.contains("--toggle") {
+            toggleDailyNote()
+        } else if arguments.contains("--show") {
             showDailyNote()
         }
 
@@ -117,14 +132,26 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
         showDailyNote()
     }
 
+    @objc private func toggleFromNotification(_ notification: Notification) {
+        toggleDailyNote()
+    }
+
     private func recordShortcutTrigger() {
         diagnostics?.lastShortcutAt = Date()
         diagnostics?.write()
     }
 
     private func showDailyNote() {
+        sendDailyNoteAction(.show)
+    }
+
+    private func toggleDailyNote() {
+        sendDailyNoteAction(.toggle)
+    }
+
+    private func sendDailyNoteAction(_ action: DailyNoteSocketAction) {
         retryTask?.cancel()
-        if DailyNoteSocketClient.sendShow() { return }
+        if send(action) { return }
 
         let obsidianURL = URL(fileURLWithPath: "/Applications/Obsidian.app", isDirectory: true)
         let configuration = NSWorkspace.OpenConfiguration()
@@ -139,9 +166,18 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
             for _ in 0..<40 {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { return }
-                if DailyNoteSocketClient.sendShow() { return }
+                if send(action) { return }
             }
             NSLog("[Daily Note Window V2] Obsidian plugin endpoint did not become ready")
+        }
+    }
+
+    private func send(_ action: DailyNoteSocketAction) -> Bool {
+        switch action {
+        case .show:
+            return DailyNoteSocketClient.sendShow()
+        case .toggle:
+            return DailyNoteSocketClient.sendToggle()
         }
     }
 }

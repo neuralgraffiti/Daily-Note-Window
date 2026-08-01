@@ -1,10 +1,27 @@
 import Darwin
 import Foundation
 
+enum DailyNoteSocketAction: String {
+    case show
+    case toggle
+}
+
 enum DailyNoteSocketClient {
     static let socketPath = "/tmp/com.nar.daily-note-window-v2.sock"
 
     static func sendShow() -> Bool {
+        send(.show)
+    }
+
+    static func sendToggle() -> Bool {
+        send(.toggle)
+    }
+
+    static func message(for action: DailyNoteSocketAction) -> String {
+        "{\"action\":\"\(action.rawValue)\"}\n"
+    }
+
+    private static func send(_ action: DailyNoteSocketAction) -> Bool {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
@@ -28,8 +45,8 @@ enum DailyNoteSocketClient {
         }
         guard connected == 0 else { return false }
 
-        let message = Array("{\"action\":\"show\"}\n".utf8)
-        return message.withUnsafeBytes { bytes in
+        let payload = Array(message(for: action).utf8)
+        return payload.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return false }
             return Darwin.write(descriptor, base, bytes.count) == bytes.count
         }

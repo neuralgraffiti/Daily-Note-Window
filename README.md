@@ -2,6 +2,12 @@
 
 Daily Note Window 使用一个极轻的 macOS Launcher 唤起 Obsidian 原生编辑器弹窗。
 
+## 0.2.2
+
+- 双击 Option 在显示与隐藏之间切换，置顶和未置顶使用同一条控制链路。
+- 专用窗口隐藏 Obsidian 内嵌反向链接区域，主窗口不受影响。
+- 通过目标 pop-out 的 Electron Window ID 精确控制窗口，避免多窗口或重载后命中错误实例。
+
 目标架构：
 
 - `DailyNoteWindowV2Launcher` 只负责双击 Option 和精确唤起。

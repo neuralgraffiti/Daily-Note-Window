@@ -31,12 +31,16 @@ interface PluginState {
 }
 
 interface ElectronWindowLike {
+  readonly id: number;
   close(): void;
   focus(): void;
   getBounds(): { x: number; y: number; width: number; height: number };
   getTitle(): string;
   isDestroyed(): boolean;
   isAlwaysOnTop(): boolean;
+  hide(): void;
+  isMinimized(): boolean;
+  restore(): void;
   setAlwaysOnTop(flag: boolean, level?: string): void;
   isVisible(): boolean;
   show(): void;
@@ -141,18 +145,66 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     try {
       const message = JSON.parse(raw) as { action?: string };
       if (message.action === "show") void this.showDate(this.activeDate);
+      if (message.action === "toggle") void this.toggleWindow();
     } catch (error) {
       console.warn("[daily-note-window-v2] Ignored malformed command", error);
     }
+  }
+
+  private async toggleWindow(): Promise<void> {
+    const leaf = this.findManagedPopoutLeaf();
+    if (leaf) {
+      this.popoutLeaf = leaf;
+      if (this.hideVisibleDailyNoteWindows()) return;
+    }
+    await this.showDate(this.activeDate);
+  }
+
+  private hideVisibleDailyNoteWindows(): boolean {
+    try {
+      const remote = require("@electron/remote") as {
+        BrowserWindow: { getAllWindows(): ElectronWindowLike[] };
+      };
+      const visibleWindows = remote.BrowserWindow.getAllWindows().filter((candidate) =>
+        !candidate.isDestroyed()
+        && candidate.isVisible()
+        && candidate.getTitle().startsWith("Daily Note ·")
+      );
+      for (const candidate of visibleWindows) candidate.hide();
+      return visibleWindows.length > 0;
+    } catch (error) {
+      console.warn("[daily-note-window-v2] Could not hide dedicated windows", error);
+      return false;
+    }
+  }
+
+  private findManagedPopoutLeaf(): WorkspaceLeaf | undefined {
+    if (this.popoutLeaf) {
+      const win = this.popoutLeaf.view.containerEl.win;
+      if (!win.closed && this.popoutLeaf.view.containerEl.isConnected) return this.popoutLeaf;
+    }
+
+    let restoredLeaf: WorkspaceLeaf | undefined;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (restoredLeaf || leaf.view.containerEl.win === window) return;
+      const doc = leaf.view.containerEl.win.document;
+      if (doc.body.classList.contains(BODY_CLASS)
+        || doc.querySelector(`.${TOOLBAR_CLASS}`) !== null
+        || doc.title.startsWith("Daily Note ·")) {
+        restoredLeaf = leaf;
+      }
+    });
+    return restoredLeaf;
   }
 
   private async showDate(date: import("moment").Moment): Promise<void> {
     this.activeDate = date.clone().startOf("day");
     const file = await this.ensureDailyNote(this.activeDate);
     const leaf = await this.ensurePopoutLeaf(file);
+    const popoutWindow = leaf.view.containerEl.win;
+    this.revealPopout(popoutWindow, false);
     await leaf.openFile(file, { active: true });
 
-    const popoutWindow = leaf.view.containerEl.win;
     popoutWindow.document.title = `Daily Note · ${this.activeDate.format("M 月 D 日")}`;
     this.installToolbar(popoutWindow);
     this.applyLocalTheme(popoutWindow);
@@ -383,14 +435,19 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   }
 
   private focusOnlyPopout(win: Window): void {
+    this.revealPopout(win, true);
+  }
+
+  private revealPopout(win: Window, focus: boolean): void {
     const electronWindow = this.electronWindowFor(win);
     if (electronWindow) {
+      if (electronWindow.isMinimized()) electronWindow.restore();
       electronWindow.show();
-      electronWindow.focus();
+      if (focus) electronWindow.focus();
       this.closeDuplicateElectronWindows(electronWindow);
       return;
     }
-    win.focus();
+    if (focus) win.focus();
   }
 
   private closeDuplicateElectronWindows(selected: ElectronWindowLike): void {
@@ -398,18 +455,10 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       const remote = require("@electron/remote") as {
         BrowserWindow: { getAllWindows(): ElectronWindowLike[] };
       };
-      const selectedBounds = selected.getBounds();
       for (const candidate of remote.BrowserWindow.getAllWindows()) {
-        if (candidate === selected || candidate.isDestroyed()) continue;
-        const bounds = candidate.getBounds();
-        const sameGeometry = bounds.x === selectedBounds.x
-          && bounds.y === selectedBounds.y
-          && bounds.width === selectedBounds.width
-          && bounds.height === selectedBounds.height;
+        if (candidate.id === selected.id || candidate.isDestroyed()) continue;
         const title = candidate.getTitle();
-        const isDailyNoteWindow = title.startsWith("Daily Note ·")
-          || title.startsWith(this.activeDate.format("YYYY-MM-DD"));
-        if (sameGeometry && isDailyNoteWindow) candidate.close();
+        if (title.startsWith("Daily Note ·")) candidate.close();
       }
     } catch (error) {
       console.warn("[daily-note-window-v2] Could not close duplicate native window", error);
@@ -419,9 +468,21 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   private electronWindowFor(win: Window): ElectronWindowLike | null {
     try {
       const remote = require("@electron/remote") as {
-        BrowserWindow: { getAllWindows(): ElectronWindowLike[] };
+        BrowserWindow: {
+          fromId(id: number): ElectronWindowLike | null;
+          getAllWindows(): ElectronWindowLike[];
+        };
       };
       const candidates = remote.BrowserWindow.getAllWindows().filter((candidate) => !candidate.isDestroyed());
+      let directId: number | null = null;
+      try {
+        const evaluated = (win as Window & { eval(source: string): unknown })
+          .eval("require('@electron/remote').getCurrentWindow().id");
+        if (typeof evaluated === "number") directId = evaluated;
+      } catch (error) {
+        console.warn("[daily-note-window-v2] Direct Electron window lookup unavailable", error);
+      }
+      const direct = directId === null ? null : remote.BrowserWindow.fromId(directId);
       const expected = {
         x: Math.round(win.screenX),
         y: Math.round(win.screenY),
@@ -431,30 +492,44 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       const ranked = candidates
         .map((candidate) => {
           const bounds = candidate.getBounds();
+          const title = candidate.getTitle();
           const sizeDistance = Math.abs(bounds.width - expected.width)
             + Math.abs(bounds.height - expected.height);
           const positionDistance = Math.abs(bounds.x - expected.x)
             + Math.abs(bounds.y - expected.y);
-          return { candidate, bounds, sizeDistance, positionDistance };
+          const titleDistance = title.startsWith("Daily Note ·") ? 0 : 1;
+          return { candidate, bounds, sizeDistance, positionDistance, titleDistance };
         })
         .filter((entry) => entry.sizeDistance <= 24)
         .sort((left, right) => {
+          if (left.titleDistance !== right.titleDistance) return left.titleDistance - right.titleDistance;
+          if (left.sizeDistance !== right.sizeDistance) return left.sizeDistance - right.sizeDistance;
+          if (left.positionDistance !== right.positionDistance) {
+            return left.positionDistance - right.positionDistance;
+          }
           if (left.candidate.isVisible() !== right.candidate.isVisible()) {
             return left.candidate.isVisible() ? -1 : 1;
           }
-          if (left.sizeDistance !== right.sizeDistance) return left.sizeDistance - right.sizeDistance;
-          return left.positionDistance - right.positionDistance;
+          return 0;
         });
-      const selected = ranked[0]?.candidate ?? null;
+      const selected = direct && !direct.isDestroyed() ? direct : (ranked[0]?.candidate ?? null);
       writeFileSync(
         "/tmp/com.nar.daily-note-window-plugin-diagnostics.json",
         `${JSON.stringify({
           expected,
-          selected: selected ? { bounds: selected.getBounds(), title: selected.getTitle() } : null,
+          directId,
+          selected: selected ? {
+            id: selected.id,
+            bounds: selected.getBounds(),
+            title: selected.getTitle(),
+            visible: selected.isVisible(),
+          } : null,
           candidates: candidates.map((candidate) => ({
+            id: candidate.id,
             bounds: candidate.getBounds(),
             title: candidate.getTitle(),
             alwaysOnTop: candidate.isAlwaysOnTop(),
+            visible: candidate.isVisible(),
           })),
         }, null, 2)}\n`,
       );

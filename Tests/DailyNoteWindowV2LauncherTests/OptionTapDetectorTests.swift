@@ -39,3 +39,8 @@ import Testing
         executablePath: "/tmp/DailyNoteWindowV2Launcher"
     ))
 }
+
+@Test func socketProtocolDistinguishesShowAndToggle() {
+    #expect(DailyNoteSocketClient.message(for: .show) == "{\"action\":\"show\"}\n")
+    #expect(DailyNoteSocketClient.message(for: .toggle) == "{\"action\":\"toggle\"}\n")
+}

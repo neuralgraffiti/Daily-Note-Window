@@ -1,7 +1,7 @@
 {
   "id": "daily-note-window-v2",
   "name": "Daily Note Window V2",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "minAppVersion": "1.8.0",
   "description": "Isolated prototype: a dedicated Daily Note pop-out using Obsidian's own editor.",
   "author": "Nar",

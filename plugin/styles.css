@@ -37,6 +37,10 @@ body.daily-note-window-v2-popout .metadata-container {
   display: none !important;
 }
 
+body.daily-note-window-v2-popout .embedded-backlinks {
+  display: none !important;
+}
+
 .daily-note-window-v2-toolbar {
   -webkit-app-region: drag;
   position: fixed;
