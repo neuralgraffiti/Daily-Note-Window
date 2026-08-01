@@ -1,0 +1,145 @@
+body.daily-note-window-v2-popout {
+  --dnw-toolbar-height: 48px;
+  --dnw-accent: #ef5350;
+  --dnw-divider: color-mix(in srgb, var(--background-modifier-border) 58%, transparent);
+  overflow: hidden;
+}
+
+body.daily-note-window-v2-popout .titlebar-text,
+body.daily-note-window-v2-popout .workspace-tab-header-container,
+body.daily-note-window-v2-popout .sidebar-toggle-button,
+body.daily-note-window-v2-popout .workspace-ribbon {
+  display: none !important;
+}
+
+body.daily-note-window-v2-popout .workspace {
+  position: absolute;
+  inset: var(--dnw-toolbar-height) 0 0;
+  height: auto;
+  min-height: 0;
+}
+
+body.daily-note-window-v2-popout .workspace-split.mod-root,
+body.daily-note-window-v2-popout .workspace-tabs,
+body.daily-note-window-v2-popout .workspace-tab-container,
+body.daily-note-window-v2-popout .workspace-leaf,
+body.daily-note-window-v2-popout .workspace-leaf-content {
+  border: 0 !important;
+  background: var(--background-primary);
+}
+
+body.daily-note-window-v2-popout .view-header {
+  display: none !important;
+}
+
+body.daily-note-window-v2-popout .inline-title,
+body.daily-note-window-v2-popout .metadata-container {
+  display: none !important;
+}
+
+.daily-note-window-v2-toolbar {
+  -webkit-app-region: drag;
+  position: fixed;
+  z-index: 1000;
+  inset: 0 0 auto;
+  height: var(--dnw-toolbar-height);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  padding: 0 13px;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--background-primary) 94%, transparent);
+  border-bottom: 1px solid var(--dnw-divider);
+  box-sizing: border-box;
+  user-select: none;
+}
+
+.daily-note-window-v2-toolbar button {
+  -webkit-app-region: no-drag;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  color: var(--text-faint);
+  background: transparent;
+  box-shadow: none;
+}
+
+.daily-note-window-v2-toolbar button:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.daily-note-window-v2-toolbar .dnw-date-navigation,
+.daily-note-window-v2-toolbar .dnw-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.daily-note-window-v2-toolbar .dnw-date-navigation {
+  min-width: 0;
+  justify-content: center;
+}
+
+.daily-note-window-v2-toolbar .dnw-actions {
+  justify-content: flex-end;
+}
+
+.daily-note-window-v2-toolbar .dnw-date {
+  -webkit-app-region: no-drag;
+  width: auto;
+  max-width: 270px;
+  height: 30px;
+  padding: 0 10px;
+  gap: 9px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 540;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.daily-note-window-v2-toolbar .dnw-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #4caf78;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #4caf78 12%, transparent);
+}
+
+.daily-note-window-v2-toolbar .dnw-pin.is-active {
+  color: var(--dnw-accent);
+  background: color-mix(in srgb, var(--dnw-accent) 12%, transparent);
+}
+
+body.daily-note-window-v2-popout .markdown-source-view.mod-cm6 .cm-scroller {
+  padding: 25px clamp(24px, 8vw, 66px) 80px;
+}
+
+@media (max-width: 440px) {
+  .daily-note-window-v2-toolbar {
+    padding: 0 8px;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .daily-note-window-v2-toolbar .dnw-date-navigation,
+  .daily-note-window-v2-toolbar .dnw-date {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .daily-note-window-v2-toolbar .dnw-date {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .daily-note-window-v2-toolbar .dnw-theme {
+    display: none;
+  }
+}

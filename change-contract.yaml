@@ -1,0 +1,14 @@
+task_type: 扩展已有能力
+phase: 实现
+outcome: 正式以 Obsidian 原生 MarkdownView 替换旧独立编辑器；双击 Option 只聚焦 Daily Note 专用弹窗，保留日期切换、局部主题、置顶、窗口复用与登录启动
+entry_point: 打包后的 Daily Note Window Launcher 双击 Option；插件命令作为备用入口
+source_of_truth: 用户选择的 Vault、.obsidian/daily-notes.json、模板和其指向的 Markdown 文件
+control_points: V2 插件的 popout WorkspaceLeaf、作用域样式、Unix socket；V2 Launcher 的全局 Option 监听和后台启动逻辑
+allowed_paths: 800 开发项目/Daily-Note-Window-Obsidian-V2；.obsidian/plugins/daily-note-window-v2；.obsidian/community-plugins.json；~/Applications/Daily Note Window Standalone.app
+protected_assets: 正式 Vault 内容、.obsidian/daily-notes.json、既有社区插件、正式 Obsidian 其他窗口；旧项目源码保留为回退但不再运行
+test_environment: 先使用独立 profile 和 /tmp fixture；验证后原位替换旧 Bundle ID/安装路径并加载正式插件，避免两个 Option 监听者并存
+regression_baseline: 完整 Obsidian 编辑能力；上一天/下一天/点击日期回到今天；窗口复用；主题切换；置顶能力探测；真实 Markdown 文件唯一真相源
+side_effects: 已新增并启用正式插件，Advanced URI 执行一次 Obsidian reload，旧 App 精确进程结束后在原路径替换，新 Launcher 注册登录启动并常驻；真实日记未改动
+validation: TypeScript、bundle、Swift 测试、release、图标和签名通过；隔离及正式运行确认唯一弹窗、Air 屏位置、正文加载、几何居中、floating 层级、唯一 Launcher 进程和登录项；实体双击 Option 仍保留用户最终手测
+rollback: 停止新 Launcher，恢复 community-plugins.json 备份并重新安装旧 GitHub 版本；真实日记不参与回滚
+stop_conditions: 修改真实 Daily Note、公开仓库、删除旧项目 Git 历史、改变其他插件或无法隔离的系统设置时先停下
