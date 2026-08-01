@@ -1,6 +1,14 @@
 import AppKit
 import ApplicationServices
 
+struct GlobalMonitorStatus {
+    let accessibilityTrusted: Bool
+    let listenEventTrusted: Bool
+    let flagsMonitorInstalled: Bool
+    let keyMonitorInstalled: Bool
+    let localMonitorInstalled: Bool
+}
+
 struct OptionTapDetector {
     private var optionDownAt: TimeInterval?
     private var lastCleanReleaseAt: TimeInterval?
@@ -54,10 +62,21 @@ final class GlobalOptionMonitor {
         self.callback = callback
     }
 
-    func start(promptForPermission: Bool) {
+    @discardableResult
+    func start(promptForPermission: Bool) -> GlobalMonitorStatus {
         stop()
+        let accessibilityTrusted: Bool
         if promptForPermission {
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            accessibilityTrusted = AXIsProcessTrustedWithOptions(
+                ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            )
+        } else {
+            accessibilityTrusted = AXIsProcessTrusted()
+        }
+
+        var listenEventTrusted = CGPreflightListenEventAccess()
+        if promptForPermission && !listenEventTrusted {
+            listenEventTrusted = CGRequestListenEventAccess()
         }
 
         globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -78,6 +97,14 @@ final class GlobalOptionMonitor {
             self?.detector.markChordDirty()
             return event
         }
+
+        return GlobalMonitorStatus(
+            accessibilityTrusted: accessibilityTrusted,
+            listenEventTrusted: listenEventTrusted,
+            flagsMonitorInstalled: globalFlagsMonitor != nil,
+            keyMonitorInstalled: globalKeyMonitor != nil,
+            localMonitorInstalled: localFlagsMonitor != nil && localKeyMonitor != nil
+        )
     }
 
     func stop() {

@@ -7,8 +7,8 @@ control_points: V2 插件的 popout WorkspaceLeaf、作用域样式、Unix socke
 allowed_paths: 800 开发项目/Daily-Note-Window-Obsidian-V2；.obsidian/plugins/daily-note-window-v2；.obsidian/community-plugins.json；~/Applications/Daily Note Window Standalone.app
 protected_assets: 正式 Vault 内容、.obsidian/daily-notes.json、既有社区插件、正式 Obsidian 其他窗口；旧项目源码保留为回退但不再运行
 test_environment: 先使用独立 profile 和 /tmp fixture；验证后原位替换旧 Bundle ID/安装路径并加载正式插件，避免两个 Option 监听者并存
-regression_baseline: 完整 Obsidian 编辑能力；上一天/下一天/点击日期回到今天；窗口复用；主题切换；置顶能力探测；真实 Markdown 文件唯一真相源
+regression_baseline: 完整 Obsidian 编辑能力；上一天/下一天/点击日期回到今天；窗口复用；主题切换；置顶能力探测；真实 Markdown 文件唯一真相源；正式 Launcher 必须常驻且安装包显式重编 release；辅助功能和输入监听状态可诊断
 side_effects: 已新增并启用正式插件，Advanced URI 执行一次 Obsidian reload，旧 App 精确进程结束后在原路径替换，新 Launcher 注册登录启动并常驻；真实日记未改动
-validation: TypeScript、bundle、Swift 测试、release、图标和签名通过；隔离及正式运行确认唯一弹窗、Air 屏位置、正文加载、几何居中、floating 层级、唯一 Launcher 进程和登录项；实体双击 Option 仍保留用户最终手测
+validation: TypeScript、bundle、Swift 测试、显式 release、图标和签名；安装产物必须包含当次诊断字符串并保持 Launcher 运行超过开发退出窗口；隔离及正式运行确认唯一弹窗、正文加载、几何居中、floating 层级、唯一 Launcher 进程和登录项；辅助功能与输入监听均为 true 后再验收实体双击 Option
 rollback: 停止新 Launcher，恢复 community-plugins.json 备份并重新安装旧 GitHub 版本；真实日记不参与回滚
 stop_conditions: 修改真实 Daily Note、公开仓库、删除旧项目 Git 历史、改变其他插件或无法隔离的系统设置时先停下

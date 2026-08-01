@@ -7,7 +7,7 @@ import {
   normalizePath,
   setIcon,
 } from "obsidian";
-import { chmodSync, existsSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
 
 declare const require: NodeRequire;
@@ -31,11 +31,14 @@ interface PluginState {
 }
 
 interface ElectronWindowLike {
+  close(): void;
   focus(): void;
   getBounds(): { x: number; y: number; width: number; height: number };
+  getTitle(): string;
   isDestroyed(): boolean;
   isAlwaysOnTop(): boolean;
   setAlwaysOnTop(flag: boolean, level?: string): void;
+  isVisible(): boolean;
   show(): void;
 }
 
@@ -163,12 +166,18 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       if (!win.closed && this.popoutLeaf.view.containerEl.isConnected) return this.popoutLeaf;
     }
 
-    let restoredLeaf: WorkspaceLeaf | undefined;
+    const matchingLeaves: Array<{ leaf: WorkspaceLeaf; managed: boolean }> = [];
     this.app.workspace.iterateAllLeaves((leaf) => {
-      if (restoredLeaf || leaf.view.containerEl.win === window) return;
+      if (leaf.view.containerEl.win === window) return;
       if (leaf.view.getViewType() !== "markdown" || !("file" in leaf.view)) return;
-      if (leaf.view.file === file) restoredLeaf = leaf;
+      if (leaf.view.file !== file) return;
+      const doc = leaf.view.containerEl.win.document;
+      const isManaged = doc.body.classList.contains(BODY_CLASS)
+        || doc.querySelector(`.${TOOLBAR_CLASS}`) !== null
+        || doc.title.startsWith("Daily Note ·");
+      matchingLeaves.push({ leaf, managed: isManaged });
     });
+    const restoredLeaf = (matchingLeaves.find((entry) => entry.managed) ?? matchingLeaves[0])?.leaf;
     if (restoredLeaf) {
       this.popoutLeaf = restoredLeaf;
       return restoredLeaf;
@@ -378,9 +387,33 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     if (electronWindow) {
       electronWindow.show();
       electronWindow.focus();
+      this.closeDuplicateElectronWindows(electronWindow);
       return;
     }
     win.focus();
+  }
+
+  private closeDuplicateElectronWindows(selected: ElectronWindowLike): void {
+    try {
+      const remote = require("@electron/remote") as {
+        BrowserWindow: { getAllWindows(): ElectronWindowLike[] };
+      };
+      const selectedBounds = selected.getBounds();
+      for (const candidate of remote.BrowserWindow.getAllWindows()) {
+        if (candidate === selected || candidate.isDestroyed()) continue;
+        const bounds = candidate.getBounds();
+        const sameGeometry = bounds.x === selectedBounds.x
+          && bounds.y === selectedBounds.y
+          && bounds.width === selectedBounds.width
+          && bounds.height === selectedBounds.height;
+        const title = candidate.getTitle();
+        const isDailyNoteWindow = title.startsWith("Daily Note ·")
+          || title.startsWith(this.activeDate.format("YYYY-MM-DD"));
+        if (sameGeometry && isDailyNoteWindow) candidate.close();
+      }
+    } catch (error) {
+      console.warn("[daily-note-window-v2] Could not close duplicate native window", error);
+    }
   }
 
   private electronWindowFor(win: Window): ElectronWindowLike | null {
@@ -398,16 +431,44 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       const ranked = candidates
         .map((candidate) => {
           const bounds = candidate.getBounds();
-          const distance = Math.abs(bounds.x - expected.x)
-            + Math.abs(bounds.y - expected.y)
-            + Math.abs(bounds.width - expected.width)
+          const sizeDistance = Math.abs(bounds.width - expected.width)
             + Math.abs(bounds.height - expected.height);
-          return { candidate, distance };
+          const positionDistance = Math.abs(bounds.x - expected.x)
+            + Math.abs(bounds.y - expected.y);
+          return { candidate, bounds, sizeDistance, positionDistance };
         })
-        .sort((left, right) => left.distance - right.distance);
-      return ranked[0] && ranked[0].distance <= 12 ? ranked[0].candidate : null;
+        .filter((entry) => entry.sizeDistance <= 24)
+        .sort((left, right) => {
+          if (left.candidate.isVisible() !== right.candidate.isVisible()) {
+            return left.candidate.isVisible() ? -1 : 1;
+          }
+          if (left.sizeDistance !== right.sizeDistance) return left.sizeDistance - right.sizeDistance;
+          return left.positionDistance - right.positionDistance;
+        });
+      const selected = ranked[0]?.candidate ?? null;
+      writeFileSync(
+        "/tmp/com.nar.daily-note-window-plugin-diagnostics.json",
+        `${JSON.stringify({
+          expected,
+          selected: selected ? { bounds: selected.getBounds(), title: selected.getTitle() } : null,
+          candidates: candidates.map((candidate) => ({
+            bounds: candidate.getBounds(),
+            title: candidate.getTitle(),
+            alwaysOnTop: candidate.isAlwaysOnTop(),
+          })),
+        }, null, 2)}\n`,
+      );
+      return selected;
     } catch (error) {
       console.warn("[daily-note-window-v2] Electron window bridge unavailable", error);
+      try {
+        writeFileSync(
+          "/tmp/com.nar.daily-note-window-plugin-diagnostics.json",
+          `${JSON.stringify({ error: String(error) }, null, 2)}\n`,
+        );
+      } catch {
+        // Diagnostics must never break the editor window.
+      }
       return null;
     }
   }

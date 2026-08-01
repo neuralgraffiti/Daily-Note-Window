@@ -19,6 +19,7 @@ Daily Note Window 使用一个极轻的 macOS Launcher 唤起 Obsidian 原生编
 
 - 插件 TypeScript 类型检查与 bundle 通过。
 - Launcher Swift 测试与 release build 通过。
+- 打包脚本显式重编 release，并验证安装二进制包含当次启动诊断代码，避免复制旧产物。
 - Launcher 通过 Unix socket 只创建或复用一个 `612 × 780` 专用 pop-out。
 - 专用窗口出现在 Built-in Retina Display，测试主窗口没有被一起带到前台。
 - Electron 窗口句柄匹配成功；窗口层级回读为 floating，置顶真实生效。
@@ -33,6 +34,12 @@ Daily Note Window 使用一个极轻的 macOS Launcher 唤起 Obsidian 原生编
 - 极端窗口尺寸、不同 macOS/Obsidian 版本和多显示器恢复仍需跨设备累计回归。
 
 注意：`show` 的产品语义就是聚焦编辑器，因此会抢键盘焦点。自动 GUI 测试必须安排在用户没有输入时执行；仅把窗口放到另一块显示器并不能隔离键盘焦点。
+
+运行诊断位于：
+
+- `/tmp/com.nar.daily-note-window-startup.log`
+- `/tmp/com.nar.daily-note-window-diagnostics.json`
+- `/tmp/com.nar.daily-note-window-plugin-diagnostics.json`
 
 ## 构建
 

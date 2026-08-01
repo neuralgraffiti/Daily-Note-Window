@@ -24,3 +24,18 @@ import Testing
     #expect(!cleanDown)
     #expect(!cleanUp)
 }
+
+@Test func packagedRuntimeRecognizesBundleIdentifierOrAppPath() {
+    #expect(LauncherRuntime.isPackagedApp(
+        bundleIdentifier: "com.nar.DailyNoteWindowStandalone",
+        executablePath: "/tmp/DailyNoteWindowV2Launcher"
+    ))
+    #expect(LauncherRuntime.isPackagedApp(
+        bundleIdentifier: nil,
+        executablePath: "/Users/example/Applications/Daily Note Window.app/Contents/MacOS/DailyNoteWindowV2Launcher"
+    ))
+    #expect(!LauncherRuntime.isPackagedApp(
+        bundleIdentifier: nil,
+        executablePath: "/tmp/DailyNoteWindowV2Launcher"
+    ))
+}
