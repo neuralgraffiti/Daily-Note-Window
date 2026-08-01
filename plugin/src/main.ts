@@ -9,6 +9,7 @@ import {
 } from "obsidian";
 import { chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
+import { shortcutWindowAction } from "./window-policy.js";
 
 declare const require: NodeRequire;
 
@@ -37,11 +38,18 @@ interface ElectronWindowLike {
   getBounds(): { x: number; y: number; width: number; height: number };
   getTitle(): string;
   isDestroyed(): boolean;
+  isFocused(): boolean;
   isAlwaysOnTop(): boolean;
   hide(): void;
   isMinimized(): boolean;
+  isVisibleOnAllWorkspaces(): boolean;
+  moveTop(): void;
   restore(): void;
   setAlwaysOnTop(flag: boolean, level?: string): void;
+  setVisibleOnAllWorkspaces(
+    visible: boolean,
+    options?: { visibleOnFullScreen?: boolean; skipTransformProcessType?: boolean },
+  ): void;
   isVisible(): boolean;
   show(): void;
 }
@@ -63,6 +71,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   private popoutLeaf?: WorkspaceLeaf;
   private activeDate = makeMoment().startOf("day");
   private state: PluginState = DEFAULT_STATE;
+  private workspaceReleaseTimer?: ReturnType<typeof setTimeout>;
 
   async onload(): Promise<void> {
     this.state = Object.assign({}, DEFAULT_STATE, await this.loadData());
@@ -70,7 +79,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     this.addCommand({
       id: "show-window",
       name: "Show Daily Note Window V2",
-      callback: () => void this.showDate(this.activeDate),
+      callback: () => void this.showDate(this.activeDate, true),
     });
 
     this.app.workspace.onLayoutReady(() => {
@@ -79,6 +88,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   }
 
   onunload(): void {
+    if (this.workspaceReleaseTimer) clearTimeout(this.workspaceReleaseTimer);
     this.endpoint?.close();
     if (this.ownsSocket && existsSync(SOCKET_PATH)) {
       try {
@@ -144,7 +154,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   private handleEndpointMessage(raw: string): void {
     try {
       const message = JSON.parse(raw) as { action?: string };
-      if (message.action === "show") void this.showDate(this.activeDate);
+      if (message.action === "show") void this.showDate(this.activeDate, true);
       if (message.action === "toggle") void this.toggleWindow();
     } catch (error) {
       console.warn("[daily-note-window-v2] Ignored malformed command", error);
@@ -155,26 +165,55 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     const leaf = this.findManagedPopoutLeaf();
     if (leaf) {
       this.popoutLeaf = leaf;
-      if (this.hideVisibleDailyNoteWindows()) return;
+      const action = shortcutWindowAction(this.hasFocusedDailyNoteWindow());
+      if (action === "hide") {
+        this.hideDailyNoteWindows();
+        return;
+      }
     }
-    await this.showDate(this.activeDate);
+    await this.showDate(this.activeDate, true);
   }
 
-  private hideVisibleDailyNoteWindows(): boolean {
+  private hasFocusedDailyNoteWindow(): boolean {
     try {
       const remote = require("@electron/remote") as {
         BrowserWindow: { getAllWindows(): ElectronWindowLike[] };
       };
-      const visibleWindows = remote.BrowserWindow.getAllWindows().filter((candidate) =>
+      return remote.BrowserWindow.getAllWindows().some((candidate) =>
         !candidate.isDestroyed()
-        && candidate.isVisible()
         && candidate.getTitle().startsWith("Daily Note ·")
+        && candidate.isFocused()
       );
-      for (const candidate of visibleWindows) candidate.hide();
-      return visibleWindows.length > 0;
+    } catch (error) {
+      console.warn("[daily-note-window-v2] Could not inspect dedicated window focus", error);
+      return false;
+    }
+  }
+
+  private hideDailyNoteWindows(): void {
+    if (this.workspaceReleaseTimer) {
+      clearTimeout(this.workspaceReleaseTimer);
+      this.workspaceReleaseTimer = undefined;
+    }
+    try {
+      const remote = require("@electron/remote") as {
+        BrowserWindow: { getAllWindows(): ElectronWindowLike[] };
+      };
+      const dedicatedWindows = remote.BrowserWindow.getAllWindows().filter((candidate) =>
+        !candidate.isDestroyed() && candidate.getTitle().startsWith("Daily Note ·")
+      );
+      for (const candidate of dedicatedWindows) {
+        if (candidate.isVisibleOnAllWorkspaces()) {
+          candidate.setVisibleOnAllWorkspaces(false, {
+            visibleOnFullScreen: true,
+            skipTransformProcessType: true,
+          });
+        }
+        candidate.hide();
+      }
+      this.writeWindowState("hidden", dedicatedWindows[0] ?? null);
     } catch (error) {
       console.warn("[daily-note-window-v2] Could not hide dedicated windows", error);
-      return false;
     }
   }
 
@@ -197,19 +236,19 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     return restoredLeaf;
   }
 
-  private async showDate(date: import("moment").Moment): Promise<void> {
+  private async showDate(date: import("moment").Moment, summonToCurrentSpace = false): Promise<void> {
     this.activeDate = date.clone().startOf("day");
     const file = await this.ensureDailyNote(this.activeDate);
     const leaf = await this.ensurePopoutLeaf(file);
     const popoutWindow = leaf.view.containerEl.win;
-    this.revealPopout(popoutWindow, false);
+    this.revealPopout(popoutWindow, false, summonToCurrentSpace);
     await leaf.openFile(file, { active: true });
 
     popoutWindow.document.title = `Daily Note · ${this.activeDate.format("M 月 D 日")}`;
     this.installToolbar(popoutWindow);
     this.applyLocalTheme(popoutWindow);
     this.applyPinnedState(popoutWindow, false);
-    this.focusOnlyPopout(popoutWindow);
+    this.focusOnlyPopout(popoutWindow, summonToCurrentSpace);
   }
 
   private async ensurePopoutLeaf(file: TFile): Promise<WorkspaceLeaf> {
@@ -434,20 +473,76 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     return applied;
   }
 
-  private focusOnlyPopout(win: Window): void {
-    this.revealPopout(win, true);
+  private focusOnlyPopout(win: Window, summonToCurrentSpace: boolean): void {
+    this.revealPopout(win, true, summonToCurrentSpace);
   }
 
-  private revealPopout(win: Window, focus: boolean): void {
+  private revealPopout(win: Window, focus: boolean, summonToCurrentSpace: boolean): void {
     const electronWindow = this.electronWindowFor(win);
     if (electronWindow) {
+      if (summonToCurrentSpace) {
+        electronWindow.setVisibleOnAllWorkspaces(true, {
+          visibleOnFullScreen: true,
+          skipTransformProcessType: true,
+        });
+      }
       if (electronWindow.isMinimized()) electronWindow.restore();
       electronWindow.show();
-      if (focus) electronWindow.focus();
+      if (focus) {
+        electronWindow.focus();
+        electronWindow.moveTop();
+      }
+      this.writeWindowState("revealed", electronWindow);
       this.closeDuplicateElectronWindows(electronWindow);
+      if (summonToCurrentSpace) this.releaseWindowIntoCurrentSpace(electronWindow.id);
       return;
     }
     if (focus) win.focus();
+  }
+
+  private releaseWindowIntoCurrentSpace(windowID: number): void {
+    if (this.workspaceReleaseTimer) clearTimeout(this.workspaceReleaseTimer);
+    this.workspaceReleaseTimer = setTimeout(() => {
+      this.workspaceReleaseTimer = undefined;
+      try {
+        const remote = require("@electron/remote") as {
+          BrowserWindow: { fromId(id: number): ElectronWindowLike | null };
+        };
+        const electronWindow = remote.BrowserWindow.fromId(windowID);
+        if (!electronWindow || electronWindow.isDestroyed()) return;
+        electronWindow.setVisibleOnAllWorkspaces(false, {
+          visibleOnFullScreen: true,
+          skipTransformProcessType: true,
+        });
+        electronWindow.moveTop();
+        this.writeWindowState("bound-to-current-space", electronWindow);
+      } catch (error) {
+        console.warn("[daily-note-window-v2] Could not bind window to current Space", error);
+      }
+    }, 240);
+  }
+
+  private writeWindowState(stage: string, electronWindow: ElectronWindowLike | null): void {
+    try {
+      writeFileSync(
+        "/tmp/com.nar.daily-note-window-state.json",
+        `${JSON.stringify({
+          stage,
+          window: electronWindow && !electronWindow.isDestroyed() ? {
+            id: electronWindow.id,
+            bounds: electronWindow.getBounds(),
+            title: electronWindow.getTitle(),
+            alwaysOnTop: electronWindow.isAlwaysOnTop(),
+            focused: electronWindow.isFocused(),
+            minimized: electronWindow.isMinimized(),
+            visible: electronWindow.isVisible(),
+            visibleOnAllWorkspaces: electronWindow.isVisibleOnAllWorkspaces(),
+          } : null,
+        }, null, 2)}\n`,
+      );
+    } catch {
+      // Diagnostics must never affect window behavior.
+    }
   }
 
   private closeDuplicateElectronWindows(selected: ElectronWindowLike): void {
@@ -522,14 +617,18 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
             id: selected.id,
             bounds: selected.getBounds(),
             title: selected.getTitle(),
+            focused: selected.isFocused(),
             visible: selected.isVisible(),
+            visibleOnAllWorkspaces: selected.isVisibleOnAllWorkspaces(),
           } : null,
           candidates: candidates.map((candidate) => ({
             id: candidate.id,
             bounds: candidate.getBounds(),
             title: candidate.getTitle(),
             alwaysOnTop: candidate.isAlwaysOnTop(),
+            focused: candidate.isFocused(),
             visible: candidate.isVisible(),
+            visibleOnAllWorkspaces: candidate.isVisibleOnAllWorkspaces(),
           })),
         }, null, 2)}\n`,
       );
