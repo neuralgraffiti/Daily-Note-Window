@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+
 jobs:
   test:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -20,5 +23,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: swift --version
       - run: swift test
       - run: swift build -c release
