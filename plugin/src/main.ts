@@ -9,6 +9,10 @@ import {
 } from "obsidian";
 import { chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
+import {
+  installIndependentWindowBehavior,
+  type IndependentWindowLike,
+} from "./window-isolation.js";
 import { shortcutWindowAction } from "./window-policy.js";
 
 declare const require: NodeRequire;
@@ -31,7 +35,7 @@ interface PluginState {
   theme: "light" | "dark";
 }
 
-interface ElectronWindowLike {
+interface ElectronWindowLike extends IndependentWindowLike {
   readonly id: number;
   close(): void;
   focus(): void;
@@ -72,6 +76,8 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   private activeDate = makeMoment().startOf("day");
   private state: PluginState = DEFAULT_STATE;
   private workspaceReleaseTimer?: ReturnType<typeof setTimeout>;
+  private isolatedWindowID?: number;
+  private clearWindowIsolation?: () => void;
 
   async onload(): Promise<void> {
     this.state = Object.assign({}, DEFAULT_STATE, await this.loadData());
@@ -89,6 +95,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
 
   onunload(): void {
     if (this.workspaceReleaseTimer) clearTimeout(this.workspaceReleaseTimer);
+    this.clearWindowIsolation?.();
     this.endpoint?.close();
     if (this.ownsSocket && existsSync(SOCKET_PATH)) {
       try {
@@ -181,7 +188,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       };
       return remote.BrowserWindow.getAllWindows().some((candidate) =>
         !candidate.isDestroyed()
-        && candidate.getTitle().startsWith("Daily Note ·")
+        && this.isDedicatedElectronWindow(candidate)
         && candidate.isFocused()
       );
     } catch (error) {
@@ -200,7 +207,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
         BrowserWindow: { getAllWindows(): ElectronWindowLike[] };
       };
       const dedicatedWindows = remote.BrowserWindow.getAllWindows().filter((candidate) =>
-        !candidate.isDestroyed() && candidate.getTitle().startsWith("Daily Note ·")
+        !candidate.isDestroyed() && this.isDedicatedElectronWindow(candidate)
       );
       for (const candidate of dedicatedWindows) {
         if (candidate.isVisibleOnAllWorkspaces()) {
@@ -480,6 +487,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   private revealPopout(win: Window, focus: boolean, summonToCurrentSpace: boolean): void {
     const electronWindow = this.electronWindowFor(win);
     if (electronWindow) {
+      this.ensureIndependentWindow(electronWindow);
       if (summonToCurrentSpace) {
         electronWindow.setVisibleOnAllWorkspaces(true, {
           visibleOnFullScreen: true,
@@ -495,9 +503,39 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       this.writeWindowState("revealed", electronWindow);
       this.closeDuplicateElectronWindows(electronWindow);
       if (summonToCurrentSpace) this.releaseWindowIntoCurrentSpace(electronWindow.id);
+      else this.finishWindowActivation(electronWindow.id);
       return;
     }
     if (focus) win.focus();
+  }
+
+  private ensureIndependentWindow(electronWindow: ElectronWindowLike): void {
+    if (this.isolatedWindowID === electronWindow.id) {
+      try {
+        electronWindow.setParentWindow(null);
+      } catch (error) {
+        console.warn(
+          "[daily-note-window-v2] Could not reassert independent window behavior",
+          error,
+        );
+      }
+      return;
+    }
+    this.clearWindowIsolation?.();
+    this.isolatedWindowID = electronWindow.id;
+    const cleanup = installIndependentWindowBehavior(
+      electronWindow,
+      (stage) => this.writeWindowState(stage, electronWindow),
+      (error) => console.warn(
+        "[daily-note-window-v2] Could not preserve independent window behavior",
+        error,
+      ),
+    );
+    this.clearWindowIsolation = () => {
+      cleanup();
+      this.isolatedWindowID = undefined;
+      this.clearWindowIsolation = undefined;
+    };
   }
 
   private releaseWindowIntoCurrentSpace(windowID: number): void {
@@ -516,10 +554,28 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
         });
         electronWindow.moveTop();
         this.writeWindowState("bound-to-current-space", electronWindow);
+        this.finishWindowActivation(windowID);
       } catch (error) {
         console.warn("[daily-note-window-v2] Could not bind window to current Space", error);
       }
     }, 240);
+  }
+
+  private finishWindowActivation(windowID: number): void {
+    setTimeout(() => {
+      try {
+        const remote = require("@electron/remote") as {
+          BrowserWindow: { fromId(id: number): ElectronWindowLike | null };
+        };
+        const electronWindow = remote.BrowserWindow.fromId(windowID);
+        if (!electronWindow || electronWindow.isDestroyed()) return;
+        this.ensureIndependentWindow(electronWindow);
+        electronWindow.setParentWindow(null);
+        this.writeWindowState("ready-and-independent", electronWindow);
+      } catch (error) {
+        console.warn("[daily-note-window-v2] Could not finalize independent window behavior", error);
+      }
+    }, 0);
   }
 
   private writeWindowState(stage: string, electronWindow: ElectronWindowLike | null): void {
@@ -552,8 +608,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       };
       for (const candidate of remote.BrowserWindow.getAllWindows()) {
         if (candidate.id === selected.id || candidate.isDestroyed()) continue;
-        const title = candidate.getTitle();
-        if (title.startsWith("Daily Note ·")) candidate.close();
+        if (this.isDedicatedElectronWindow(candidate)) candidate.close();
       }
     } catch (error) {
       console.warn("[daily-note-window-v2] Could not close duplicate native window", error);
@@ -645,6 +700,11 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       }
       return null;
     }
+  }
+
+  private isDedicatedElectronWindow(candidate: ElectronWindowLike): boolean {
+    return candidate.id === this.isolatedWindowID
+      || candidate.getTitle().startsWith("Daily Note ·");
   }
 
   private cleanupPopoutDocument(): void {

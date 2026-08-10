@@ -1,12 +1,12 @@
 {
   "name": "daily-note-window-obsidian-v2",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "npm run typecheck && node scripts/build-plugin.mjs",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && node --check scripts/build-plugin.mjs && node scripts/test-window-policy.mjs && node scripts/build-plugin.mjs"
+    "check": "npm run typecheck && node --check scripts/build-plugin.mjs && node scripts/test-window-policy.mjs && node scripts/test-window-isolation.mjs && node scripts/build-plugin.mjs"
   },
   "devDependencies": {
     "@types/node": "22.15.30",

@@ -2,6 +2,12 @@
 
 Daily Note Window 使用一个极轻的 macOS Launcher 唤起 Obsidian 原生编辑器弹窗。
 
+## 0.2.4
+
+- Daily Note 原生窗口显式解除与 Obsidian 主窗口的父子关系。
+- 最小化和恢复时都会重新确认窗口独立；目标是黄色按钮只影响 Daily Note 自身。
+- 双击 Option、跨 Space 召回、置顶、日期切换和 Obsidian 原生编辑保持不变。
+
 ## 0.2.3
 
 - 双击 Option 时，正在输入的窗口会隐藏；后台或其他桌面的窗口会被召回当前桌面并聚焦。
