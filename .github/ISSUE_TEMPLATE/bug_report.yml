@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a reproducible Daily Note Window problem
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove private note content, Vault names, usernames, and unrelated application titles before submitting.
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+    validations:
+      required: true
+  - type: input
+    id: obsidian
+    attributes:
+      label: Obsidian version
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Daily Note Window version
+    validations:
+      required: true
+  - type: dropdown
+    id: stage_manager
+    attributes:
+      label: Stage Manager
+      options: [Enabled, Disabled]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true

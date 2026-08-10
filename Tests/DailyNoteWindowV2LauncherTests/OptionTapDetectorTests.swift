@@ -32,7 +32,7 @@ import Testing
     ))
     #expect(LauncherRuntime.isPackagedApp(
         bundleIdentifier: nil,
-        executablePath: "/Users/example/Applications/Daily Note Window.app/Contents/MacOS/DailyNoteWindowV2Launcher"
+        executablePath: "/Applications/Daily Note Window.app/Contents/MacOS/DailyNoteWindowV2Launcher"
     ))
     #expect(!LauncherRuntime.isPackagedApp(
         bundleIdentifier: nil,
