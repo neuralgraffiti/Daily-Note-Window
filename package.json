@@ -1,6 +1,6 @@
 {
   "name": "daily-note-window-obsidian-v2",
-  "version": "0.3.0-beta.1",
+  "version": "0.3.0-beta.2",
   "private": true,
   "license": "MIT",
   "repository": "https://github.com/Nar101/Daily-Note-Window",
@@ -8,7 +8,7 @@
   "scripts": {
     "build": "npm run typecheck && node scripts/build-plugin.mjs",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && node --check scripts/build-plugin.mjs && node scripts/test-window-policy.mjs && node scripts/test-window-isolation.mjs && node scripts/build-plugin.mjs"
+    "check": "npm run typecheck && node --check scripts/build-plugin.mjs && node scripts/test-window-policy.mjs && node scripts/test-window-isolation.mjs && node scripts/test-window-presentation-order.mjs && node scripts/build-plugin.mjs"
   },
   "devDependencies": {
     "@types/node": "22.15.30",

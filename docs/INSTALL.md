@@ -14,7 +14,7 @@ Daily Note Window currently ships as two cooperating components:
 
 ## Install the Obsidian plugin
 
-1. Download `daily-note-window-plugin-0.3.0-beta.1.zip` from the GitHub Release.
+1. Download the plugin archive for your chosen version (for the original GitHub Beta, `daily-note-window-plugin-0.3.0-beta.1.zip`; for a local build, use the archive in `release/`).
 2. Unzip it. The archive contains a `daily-note-window-v2` folder.
 3. Copy that folder to `<your-vault>/.obsidian/plugins/`.
 4. In Obsidian, open **Settings → Community plugins** and enable **Daily Note Window**.
@@ -23,7 +23,7 @@ The on-disk plugin directory intentionally keeps the historical ID `daily-note-w
 
 ## Install the macOS Launcher
 
-1. Download `Daily-Note-Window-macOS-arm64-0.3.0-beta.1.zip`.
+1. Download the launcher archive for your chosen version (for the original GitHub Beta, `Daily-Note-Window-macOS-arm64-0.3.0-beta.1.zip`; for a local build, use the archive in `release/`).
 2. Unzip it and move `Daily Note Window Standalone.app` to `~/Applications` or `/Applications`.
 3. Open the app once. It runs as a menu-less background utility.
 4. In **System Settings → Privacy & Security**, grant the app:
@@ -50,7 +50,7 @@ macOS may ask you to approve the item in **System Settings → General → Login
 3. Replace the three plugin files inside `.obsidian/plugins/daily-note-window-v2/`.
 4. Reload Obsidian or reload the plugin.
 
-Your Daily Note Markdown files and Daily Notes configuration are not stored in either component.
+Upgrade the plugin and launcher together: starting with local version `0.3.0-beta.2`, both components use a private per-user socket path that is incompatible with the original GitHub Beta endpoint. Keep a copy of the original archives for rollback. Your Daily Note Markdown files and Daily Notes configuration are not stored in either component.
 
 ## Uninstall
 

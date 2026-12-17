@@ -30,12 +30,13 @@ Daily Note Window deliberately separates global macOS input from Obsidian editor
 - Focused Daily Note + double `Option` → hide.
 - Hidden, minimized, background, or another Space + double `Option` → summon and focus.
 - Pinning changes window level only; it does not change toggle semantics.
-- Space summon temporarily makes the window visible across workspaces, then binds it back to the active Space.
+- Space summon temporarily makes the pop-out visible across workspaces, then binds it back to the active Space. A dismissal invalidates pending Space-release and activation callbacks.
+- Summon opens the note behind an inactive preliminary reveal; once the file is ready it focuses the pop-out and its editor. A hide request invalidates an unfinished summon so it cannot later refocus or redisplay the window.
 - Window display, bounds, editor instance, selected date, and pin state are preserved.
 - The pop-out is detached from any Electron parent during show, minimize, and restore.
 
 ## Boundaries
 
-The visual window is dedicated, but the editor process belongs to Obsidian. This is what preserves native editing behavior and is also why macOS may still group it with Obsidian in Stage Manager.
+The visual window is dedicated, but the editor process belongs to Obsidian. This preserves native editing behavior and is also why macOS may still group it with Obsidian in Stage Manager. `showInactive()` requests a preliminary reveal without focusing the window; whether Obsidian activates during creation or final focus, and whether macOS leaves its main window behind another app, requires on-device verification. The ordering must be checked on-device with the opt-in window-order scenario. Cold-start main-window exposure remains a known limitation.
 
 The current socket path and Launcher identity support one active Vault. Multi-Vault selection requires a versioned routing protocol rather than another window-level workaround.

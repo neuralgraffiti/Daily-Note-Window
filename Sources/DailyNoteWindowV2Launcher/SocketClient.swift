@@ -7,7 +7,7 @@ enum DailyNoteSocketAction: String {
 }
 
 enum DailyNoteSocketClient {
-    static let socketPath = "/tmp/com.nar.daily-note-window-v2.sock"
+    static let socketPath = LocalCommandDirectory.socketPath
 
     static func sendShow() -> Bool {
         send(.show)

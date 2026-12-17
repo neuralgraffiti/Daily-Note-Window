@@ -1,13 +1,13 @@
 import Foundation
 
 enum StartupTrace {
-    static let url = URL(fileURLWithPath: "/tmp/com.nar.daily-note-window-startup.log")
-
     static func reset() {
+        guard let url = LocalCommandDirectory.url(for: "startup.log") else { return }
         try? Data().write(to: url, options: .atomic)
     }
 
     static func append(_ message: String) {
+        guard let url = LocalCommandDirectory.url(for: "startup.log") else { return }
         let line = "\(ISO8601DateFormatter().string(from: Date())) pid=\(ProcessInfo.processInfo.processIdentifier) \(message)\n"
         guard let data = line.data(using: .utf8) else { return }
         if !FileManager.default.fileExists(atPath: url.path) {
@@ -45,14 +45,16 @@ struct LauncherDiagnostics: Codable {
     let startedAt: Date
     var lastShortcutAt: Date?
 
-    static let url = URL(fileURLWithPath: "/tmp/com.nar.daily-note-window-diagnostics.json")
-
     func write() {
+        guard let url = LocalCommandDirectory.url(for: "diagnostics.json") else {
+            NSLog("[Daily Note Window] Could not write diagnostics: private directory is unavailable")
+            return
+        }
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(self).write(to: Self.url, options: .atomic)
+            try encoder.encode(self).write(to: url, options: .atomic)
         } catch {
             NSLog("[Daily Note Window] Could not write diagnostics: %@", error.localizedDescription)
         }

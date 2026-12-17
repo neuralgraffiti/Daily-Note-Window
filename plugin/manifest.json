@@ -1,7 +1,7 @@
 {
   "id": "daily-note-window-v2",
   "name": "Daily Note Window",
-  "version": "0.3.0-beta.1",
+  "version": "0.3.0-beta.2",
   "minAppVersion": "1.8.0",
   "description": "A focused macOS Daily Note window powered by Obsidian's native editor.",
   "author": "Nar",

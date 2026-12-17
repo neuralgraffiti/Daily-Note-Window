@@ -1,3 +1,4 @@
+import Darwin
 import Testing
 @testable import DailyNoteWindowV2Launcher
 
@@ -41,6 +42,7 @@ import Testing
 }
 
 @Test func socketProtocolDistinguishesShowAndToggle() {
+    #expect(DailyNoteSocketClient.socketPath == "/tmp/com.nar.daily-note-window-\(getuid())/command.sock")
     #expect(DailyNoteSocketClient.message(for: .show) == "{\"action\":\"show\"}\n")
     #expect(DailyNoteSocketClient.message(for: .toggle) == "{\"action\":\"toggle\"}\n")
 }

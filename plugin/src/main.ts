@@ -7,17 +7,47 @@ import {
   normalizePath,
   setIcon,
 } from "obsidian";
-import { chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
+import { join } from "node:path";
 import {
   installIndependentWindowBehavior,
   type IndependentWindowLike,
 } from "./window-isolation.js";
 import { shortcutWindowAction } from "./window-policy.js";
+import { WindowPresentation } from "./window-presentation.js";
 
 declare const require: NodeRequire;
 
-const SOCKET_PATH = "/tmp/com.nar.daily-note-window-v2.sock";
+const USER_ID = process.getuid?.();
+if (USER_ID === undefined) throw new Error("Daily Note Window requires a local Unix user ID");
+const RUNTIME_DIR = `/tmp/com.nar.daily-note-window-${USER_ID}`;
+const SOCKET_PATH = join(RUNTIME_DIR, "command.sock");
+const MAX_COMMAND_BYTES = 1024;
+
+function ensurePrivateRuntimeDirectory(): void {
+  if (!existsSync(RUNTIME_DIR)) mkdirSync(RUNTIME_DIR, { mode: 0o700 });
+  const directory = lstatSync(RUNTIME_DIR);
+  if (!directory.isDirectory() || directory.isSymbolicLink()
+    || directory.uid !== USER_ID || (directory.mode & 0o7777) !== 0o700) {
+    throw new Error("Daily Note Window runtime directory is not private to this user");
+  }
+}
+
+function writeDiagnostic(name: string, data: unknown): void {
+  try {
+    ensurePrivateRuntimeDirectory();
+    const path = join(RUNTIME_DIR, name);
+    if (existsSync(path)) {
+      const current = lstatSync(path);
+      if (!current.isFile() || current.uid !== USER_ID || current.nlink !== 1) return;
+    }
+    writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600, flag: "w" });
+    chmodSync(path, 0o600);
+  } catch {
+    // Diagnostics must never affect window behavior.
+  }
+}
 const BODY_CLASS = "daily-note-window-v2-popout";
 const TOOLBAR_CLASS = "daily-note-window-v2-toolbar";
 const makeMoment = moment as unknown as (
@@ -56,6 +86,7 @@ interface ElectronWindowLike extends IndependentWindowLike {
   ): void;
   isVisible(): boolean;
   show(): void;
+  showInactive(): void;
 }
 
 const DEFAULT_CONFIGURATION: DailyNoteConfiguration = {
@@ -71,13 +102,47 @@ const DEFAULT_STATE: PluginState = {
 
 export default class DailyNoteWindowV2Plugin extends Plugin {
   private endpoint?: Server;
-  private ownsSocket = false;
+  private socketInode?: number;
   private popoutLeaf?: WorkspaceLeaf;
   private activeDate = makeMoment().startOf("day");
   private state: PluginState = DEFAULT_STATE;
   private workspaceReleaseTimer?: ReturnType<typeof setTimeout>;
+  private activationGeneration = 0;
   private isolatedWindowID?: number;
   private clearWindowIsolation?: () => void;
+  private readonly presentation = new WindowPresentation<
+    { date: import("moment").Moment; summonToCurrentSpace: boolean }, TFile, WorkspaceLeaf
+  >({
+    ensureNote: ({ date }) => this.ensureDailyNote(date),
+    ensureLeaf: (file, isCurrent) => this.ensurePopoutLeaf(file, isCurrent),
+    revealInactive: (leaf, { summonToCurrentSpace }) =>
+      this.revealPopout(leaf.view.containerEl.win, false, summonToCurrentSpace),
+    openFile: (leaf, file) => leaf.openFile(file, { active: false }),
+    focusEditor: (leaf, _file, { date, summonToCurrentSpace }, isCurrent) => {
+      const win = leaf.view.containerEl.win;
+      win.document.title = `Daily Note · ${date.format("MMM D")}`;
+      this.installToolbar(win);
+      this.applyLocalTheme(win);
+      this.applyPinnedState(win, false);
+      if (!isCurrent()) return;
+      this.focusOnlyPopout(win, summonToCurrentSpace, () => {
+        if (!isCurrent() || !leaf.view.containerEl.isConnected) return;
+        const electronWindow = this.electronWindowFor(win);
+        if (!electronWindow?.isFocused()) return;
+        const view = leaf.view;
+        if (view.getViewType() === "markdown" && "editor" in view) {
+          (view as import("obsidian").MarkdownView).editor?.focus();
+        }
+      });
+      if (!isCurrent()) return;
+      this.app.workspace.setActiveLeaf(leaf, { focus: true });
+      const view = leaf.view;
+      if (view.getViewType() === "markdown" && "editor" in view) {
+        (view as import("obsidian").MarkdownView).editor?.focus();
+      }
+    },
+    hide: () => this.hideDailyNoteWindows(),
+  });
 
   async onload(): Promise<void> {
     this.state = Object.assign({}, DEFAULT_STATE, await this.loadData());
@@ -94,53 +159,75 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   }
 
   onunload(): void {
+    this.presentation.invalidate();
+    ++this.activationGeneration;
     if (this.workspaceReleaseTimer) clearTimeout(this.workspaceReleaseTimer);
     this.clearWindowIsolation?.();
     this.endpoint?.close();
-    if (this.ownsSocket && existsSync(SOCKET_PATH)) {
+    if (this.socketInode !== undefined) {
       try {
-        unlinkSync(SOCKET_PATH);
+        const current = lstatSync(SOCKET_PATH);
+        if (current.isSocket() && current.ino === this.socketInode && current.uid === USER_ID) {
+          unlinkSync(SOCKET_PATH);
+        }
       } catch (error) {
-        console.warn("[daily-note-window-v2] Could not remove socket", error);
+        if (existsSync(SOCKET_PATH)) console.warn("[daily-note-window-v2] Could not remove socket", error);
       }
     }
     this.cleanupPopoutDocument();
   }
 
   private async startEndpoint(): Promise<void> {
-    if (await this.socketIsLive()) {
-      console.warn("[daily-note-window-v2] Endpoint already owned by another Vault window");
-      new Notice("Daily Note Window V2 is already connected to another Vault.");
-      return;
-    }
-
-    if (existsSync(SOCKET_PATH)) {
-      try {
+    try {
+      ensurePrivateRuntimeDirectory();
+      if (existsSync(SOCKET_PATH)) {
+        const current = lstatSync(SOCKET_PATH);
+        if (!current.isSocket() || current.uid !== USER_ID) {
+          throw new Error("Endpoint path is not a socket owned by this user");
+        }
+        if (await this.socketIsLive()) {
+          console.warn("[daily-note-window-v2] Endpoint already owned by another Vault window");
+          new Notice("Daily Note Window V2 is already connected to another Vault.");
+          return;
+        }
+        // The private directory prevents other users from replacing the stale endpoint.
         unlinkSync(SOCKET_PATH);
-      } catch (error) {
-        console.error("[daily-note-window-v2] Could not clear stale endpoint", error);
-        return;
       }
-    }
 
-    const server = createServer((socket) => {
-      socket.setEncoding("utf8");
-      let buffer = "";
-      socket.on("data", (chunk: string) => {
-        buffer += chunk;
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) this.handleEndpointMessage(line);
+      const server = createServer((socket) => {
+        socket.setEncoding("utf8");
+        socket.setTimeout(5000, () => socket.destroy());
+        let buffer = "";
+        socket.on("data", (chunk: string) => {
+          buffer += chunk;
+          if (Buffer.byteLength(buffer, "utf8") > MAX_COMMAND_BYTES) {
+            socket.destroy();
+            return;
+          }
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          if (lines.length > 0) {
+            this.handleEndpointMessage(lines[0]);
+            socket.end();
+          }
+        });
       });
-    });
-    server.on("error", (error) => {
-      console.error("[daily-note-window-v2] Endpoint error", error);
-    });
-    server.listen(SOCKET_PATH, () => {
-      this.ownsSocket = true;
-      chmodSync(SOCKET_PATH, 0o600);
-    });
-    this.endpoint = server;
+      server.on("error", (error) => {
+        console.error("[daily-note-window-v2] Endpoint error", error);
+      });
+      server.listen(SOCKET_PATH, () => {
+        try {
+          chmodSync(SOCKET_PATH, 0o600);
+          this.socketInode = lstatSync(SOCKET_PATH).ino;
+        } catch (error) {
+          console.error("[daily-note-window-v2] Could not secure endpoint", error);
+          server.close();
+        }
+      });
+      this.endpoint = server;
+    } catch (error) {
+      console.error("[daily-note-window-v2] Could not start private endpoint", error);
+    }
   }
 
   private socketIsLive(): Promise<boolean> {
@@ -160,7 +247,8 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
 
   private handleEndpointMessage(raw: string): void {
     try {
-      const message = JSON.parse(raw) as { action?: string };
+      const message: unknown = JSON.parse(raw);
+      if (!message || typeof message !== "object" || !("action" in message)) return;
       if (message.action === "show") void this.showDate(this.activeDate, true);
       if (message.action === "toggle") void this.toggleWindow();
     } catch (error) {
@@ -174,9 +262,13 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       this.popoutLeaf = leaf;
       const action = shortcutWindowAction(this.hasFocusedDailyNoteWindow());
       if (action === "hide") {
-        this.hideDailyNoteWindows();
+        this.presentation.hide();
         return;
       }
+    }
+    if (this.presentation.isPending) {
+      this.presentation.hide();
+      return;
     }
     await this.showDate(this.activeDate, true);
   }
@@ -198,6 +290,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
   }
 
   private hideDailyNoteWindows(): void {
+    ++this.activationGeneration;
     if (this.workspaceReleaseTimer) {
       clearTimeout(this.workspaceReleaseTimer);
       this.workspaceReleaseTimer = undefined;
@@ -245,20 +338,10 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
 
   private async showDate(date: import("moment").Moment, summonToCurrentSpace = false): Promise<void> {
     this.activeDate = date.clone().startOf("day");
-    const file = await this.ensureDailyNote(this.activeDate);
-    const leaf = await this.ensurePopoutLeaf(file);
-    const popoutWindow = leaf.view.containerEl.win;
-    this.revealPopout(popoutWindow, false, summonToCurrentSpace);
-    await leaf.openFile(file, { active: true });
-
-    popoutWindow.document.title = `Daily Note · ${this.activeDate.format("M 月 D 日")}`;
-    this.installToolbar(popoutWindow);
-    this.applyLocalTheme(popoutWindow);
-    this.applyPinnedState(popoutWindow, false);
-    this.focusOnlyPopout(popoutWindow, summonToCurrentSpace);
+    await this.presentation.show({ date: this.activeDate, summonToCurrentSpace });
   }
 
-  private async ensurePopoutLeaf(file: TFile): Promise<WorkspaceLeaf> {
+  private async ensurePopoutLeaf(file: TFile, isCurrent: () => boolean): Promise<WorkspaceLeaf> {
     if (this.popoutLeaf) {
       const win = this.popoutLeaf.view.containerEl.win;
       if (!win.closed && this.popoutLeaf.view.containerEl.isConnected) return this.popoutLeaf;
@@ -285,6 +368,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
       size: { width: 612, height: 780 },
     });
     this.popoutLeaf = leaf;
+    if (!isCurrent()) this.hideDailyNoteWindows();
     return leaf;
   }
 
@@ -366,37 +450,35 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     const previous = this.iconButton(
       doc,
       "chevron-left",
-      "上一天",
+      "Previous day",
       () => void this.showDate(this.activeDate.clone().subtract(1, "day")),
     );
     const next = this.iconButton(
       doc,
       "chevron-right",
-      "下一天",
+      "Next day",
       () => void this.showDate(this.activeDate.clone().add(1, "day")),
     );
 
     const dateButton = doc.createElement("button");
     dateButton.className = "dnw-date";
     dateButton.type = "button";
-    dateButton.title = this.activeDate.isSame(makeMoment(), "day") ? "今天" : "回到今天";
-    const dot = doc.createElement("span");
-    dot.className = "dnw-status-dot";
+    dateButton.title = this.activeDate.isSame(makeMoment(), "day") ? "Today" : "Go to today";
     const label = doc.createElement("span");
     const context = this.dateContextLabel(this.activeDate);
-    label.textContent = `${context}  ·  ${this.activeDate.format("M 月 D 日")}`;
-    dateButton.append(dot, label);
+    label.textContent = `${context}  ·  ${this.activeDate.format("MMM D")}`;
+    dateButton.append(label);
     dateButton.addEventListener("click", () => void this.showDate(makeMoment()));
     dateNavigation.append(previous, dateButton, next);
 
     const actions = doc.createElement("div");
     actions.className = "dnw-actions";
-    const theme = this.iconButton(doc, "sun", "切换明暗主题", () => void this.toggleLocalTheme(win));
+    const theme = this.iconButton(doc, "sun", "Toggle light and dark theme", () => void this.toggleLocalTheme(win));
     theme.classList.add("dnw-theme");
-    const pin = this.iconButton(doc, "pin", "始终置顶", () => void this.togglePinned(win));
+    const pin = this.iconButton(doc, "pin", "Keep on top", () => void this.togglePinned(win));
     pin.classList.add("dnw-pin");
     pin.classList.toggle("is-active", this.state.pinned);
-    const openMain = this.iconButton(doc, "arrow-up-right", "在 Obsidian 主窗口打开", () => {
+    const openMain = this.iconButton(doc, "arrow-up-right", "Open in main Obsidian window", () => {
       void this.openCurrentFileInMainWindow();
     });
     actions.append(theme, pin, openMain);
@@ -407,10 +489,10 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
 
   private dateContextLabel(date: import("moment").Moment): string {
     const today = makeMoment().startOf("day");
-    if (date.isSame(today, "day")) return "今日笔记";
-    if (date.isSame(today.clone().subtract(1, "day"), "day")) return "昨日笔记";
-    if (date.isSame(today.clone().add(1, "day"), "day")) return "明日笔记";
-    return "日记";
+    if (date.isSame(today, "day")) return "Today";
+    if (date.isSame(today.clone().subtract(1, "day"), "day")) return "Yesterday";
+    if (date.isSame(today.clone().add(1, "day"), "day")) return "Tomorrow";
+    return "Daily note";
   }
 
   private iconButton(doc: Document, icon: string, title: string, action: () => void): HTMLButtonElement {
@@ -471,7 +553,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     const electronWindow = this.electronWindowFor(win);
     if (!electronWindow) {
       win.document.querySelector(".dnw-pin")?.classList.remove("is-active");
-      if (notifyOnFailure) new Notice("当前 Obsidian 运行时无法稳定控制弹窗置顶。V2 暂未切换正式版。");
+      if (notifyOnFailure) new Notice("Could not control whether this window stays on top in the current Obsidian session.");
       return false;
     }
     electronWindow.setAlwaysOnTop(desired, "floating");
@@ -480,11 +562,12 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     return applied;
   }
 
-  private focusOnlyPopout(win: Window, summonToCurrentSpace: boolean): void {
-    this.revealPopout(win, true, summonToCurrentSpace);
+  private focusOnlyPopout(win: Window, summonToCurrentSpace: boolean, focusEditor: () => void): void {
+    this.revealPopout(win, true, summonToCurrentSpace, focusEditor);
   }
 
-  private revealPopout(win: Window, focus: boolean, summonToCurrentSpace: boolean): void {
+  private revealPopout(win: Window, focus: boolean, summonToCurrentSpace: boolean, focusEditor?: () => void): void {
+    if (focus) ++this.activationGeneration;
     const electronWindow = this.electronWindowFor(win);
     if (electronWindow) {
       this.ensureIndependentWindow(electronWindow);
@@ -495,18 +578,25 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
         });
       }
       if (electronWindow.isMinimized()) electronWindow.restore();
-      electronWindow.show();
       if (focus) {
+        electronWindow.show();
         electronWindow.focus();
         electronWindow.moveTop();
+      } else {
+        electronWindow.showInactive();
       }
       this.writeWindowState("revealed", electronWindow);
       this.closeDuplicateElectronWindows(electronWindow);
-      if (summonToCurrentSpace) this.releaseWindowIntoCurrentSpace(electronWindow.id);
-      else this.finishWindowActivation(electronWindow.id);
+      if (focus) {
+        if (summonToCurrentSpace) this.releaseWindowIntoCurrentSpace(electronWindow.id, focusEditor);
+        else this.finishWindowActivation(electronWindow.id, focusEditor);
+      }
       return;
     }
-    if (focus) win.focus();
+    if (focus) {
+      win.focus();
+      focusEditor?.();
+    }
   }
 
   private ensureIndependentWindow(electronWindow: ElectronWindowLike): void {
@@ -538,31 +628,37 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
     };
   }
 
-  private releaseWindowIntoCurrentSpace(windowID: number): void {
+  private releaseWindowIntoCurrentSpace(windowID: number, focusEditor?: () => void): void {
     if (this.workspaceReleaseTimer) clearTimeout(this.workspaceReleaseTimer);
+    const generation = this.activationGeneration;
     this.workspaceReleaseTimer = setTimeout(() => {
+      if (generation !== this.activationGeneration) return;
       this.workspaceReleaseTimer = undefined;
       try {
         const remote = require("@electron/remote") as {
           BrowserWindow: { fromId(id: number): ElectronWindowLike | null };
         };
         const electronWindow = remote.BrowserWindow.fromId(windowID);
-        if (!electronWindow || electronWindow.isDestroyed()) return;
+        if (!electronWindow || electronWindow.isDestroyed() || !electronWindow.isVisible()) return;
+        const wasFocused = electronWindow.isFocused();
         electronWindow.setVisibleOnAllWorkspaces(false, {
           visibleOnFullScreen: true,
           skipTransformProcessType: true,
         });
         electronWindow.moveTop();
+        if (wasFocused) electronWindow.focus();
         this.writeWindowState("bound-to-current-space", electronWindow);
-        this.finishWindowActivation(windowID);
+        this.finishWindowActivation(windowID, focusEditor);
       } catch (error) {
         console.warn("[daily-note-window-v2] Could not bind window to current Space", error);
       }
     }, 240);
   }
 
-  private finishWindowActivation(windowID: number): void {
+  private finishWindowActivation(windowID: number, focusEditor?: () => void): void {
+    const generation = this.activationGeneration;
     setTimeout(() => {
+      if (generation !== this.activationGeneration) return;
       try {
         const remote = require("@electron/remote") as {
           BrowserWindow: { fromId(id: number): ElectronWindowLike | null };
@@ -572,6 +668,7 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
         this.ensureIndependentWindow(electronWindow);
         electronWindow.setParentWindow(null);
         this.writeWindowState("ready-and-independent", electronWindow);
+        focusEditor?.();
       } catch (error) {
         console.warn("[daily-note-window-v2] Could not finalize independent window behavior", error);
       }
@@ -580,22 +677,18 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
 
   private writeWindowState(stage: string, electronWindow: ElectronWindowLike | null): void {
     try {
-      writeFileSync(
-        "/tmp/com.nar.daily-note-window-state.json",
-        `${JSON.stringify({
-          stage,
-          window: electronWindow && !electronWindow.isDestroyed() ? {
-            id: electronWindow.id,
-            bounds: electronWindow.getBounds(),
-            title: electronWindow.getTitle(),
-            alwaysOnTop: electronWindow.isAlwaysOnTop(),
-            focused: electronWindow.isFocused(),
-            minimized: electronWindow.isMinimized(),
-            visible: electronWindow.isVisible(),
-            visibleOnAllWorkspaces: electronWindow.isVisibleOnAllWorkspaces(),
-          } : null,
-        }, null, 2)}\n`,
-      );
+      writeDiagnostic("window-state.json", {
+        stage,
+        window: electronWindow && !electronWindow.isDestroyed() ? {
+          id: electronWindow.id,
+          bounds: electronWindow.getBounds(),
+          alwaysOnTop: electronWindow.isAlwaysOnTop(),
+          focused: electronWindow.isFocused(),
+          minimized: electronWindow.isMinimized(),
+          visible: electronWindow.isVisible(),
+          visibleOnAllWorkspaces: electronWindow.isVisibleOnAllWorkspaces(),
+        } : null,
+      });
     } catch {
       // Diagnostics must never affect window behavior.
     }
@@ -663,41 +756,29 @@ export default class DailyNoteWindowV2Plugin extends Plugin {
           return 0;
         });
       const selected = direct && !direct.isDestroyed() ? direct : (ranked[0]?.candidate ?? null);
-      writeFileSync(
-        "/tmp/com.nar.daily-note-window-plugin-diagnostics.json",
-        `${JSON.stringify({
-          expected,
-          directId,
-          selected: selected ? {
-            id: selected.id,
-            bounds: selected.getBounds(),
-            title: selected.getTitle(),
-            focused: selected.isFocused(),
-            visible: selected.isVisible(),
-            visibleOnAllWorkspaces: selected.isVisibleOnAllWorkspaces(),
-          } : null,
-          candidates: candidates.map((candidate) => ({
-            id: candidate.id,
-            bounds: candidate.getBounds(),
-            title: candidate.getTitle(),
-            alwaysOnTop: candidate.isAlwaysOnTop(),
-            focused: candidate.isFocused(),
-            visible: candidate.isVisible(),
-            visibleOnAllWorkspaces: candidate.isVisibleOnAllWorkspaces(),
-          })),
-        }, null, 2)}\n`,
-      );
+      writeDiagnostic("plugin-diagnostics.json", {
+        expected,
+        directId,
+        selected: selected ? {
+          id: selected.id,
+          bounds: selected.getBounds(),
+          focused: selected.isFocused(),
+          visible: selected.isVisible(),
+          visibleOnAllWorkspaces: selected.isVisibleOnAllWorkspaces(),
+        } : null,
+        candidates: candidates.map((candidate) => ({
+          id: candidate.id,
+          bounds: candidate.getBounds(),
+          alwaysOnTop: candidate.isAlwaysOnTop(),
+          focused: candidate.isFocused(),
+          visible: candidate.isVisible(),
+          visibleOnAllWorkspaces: candidate.isVisibleOnAllWorkspaces(),
+        })),
+      });
       return selected;
     } catch (error) {
       console.warn("[daily-note-window-v2] Electron window bridge unavailable", error);
-      try {
-        writeFileSync(
-          "/tmp/com.nar.daily-note-window-plugin-diagnostics.json",
-          `${JSON.stringify({ error: String(error) }, null, 2)}\n`,
-        );
-      } catch {
-        // Diagnostics must never break the editor window.
-      }
+      writeDiagnostic("plugin-diagnostics.json", { error: String(error) });
       return null;
     }
   }

@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 VERSION="$(node -p "require('./package.json').version")"
 SHORT_VERSION="${VERSION%%-*}"
-BUILD_NUMBER="${APP_BUILD_NUMBER:-7}"
+BUILD_NUMBER="${APP_BUILD_NUMBER:-8}"
 export CLANG_MODULE_CACHE_PATH="$ROOT/.build/ModuleCache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/ModuleCache"
 

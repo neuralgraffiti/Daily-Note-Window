@@ -108,15 +108,6 @@ body.daily-note-window-v2-popout .embedded-backlinks {
   white-space: nowrap;
 }
 
-.daily-note-window-v2-toolbar .dnw-status-dot {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: #4caf78;
-  box-shadow: 0 0 0 3px color-mix(in srgb, #4caf78 12%, transparent);
-}
-
 .daily-note-window-v2-toolbar .dnw-pin.is-active {
   color: var(--dnw-accent);
   background: color-mix(in srgb, var(--dnw-accent) 12%, transparent);

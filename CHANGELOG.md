@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0-beta.2 - local build (unreleased)
+
+- Moved launcher commands and diagnostics into a private per-user directory; upgrade the plugin and launcher together because the socket path changed.
+- Made unfinished window summons cancellable and opened the note behind an inactive preliminary reveal before focusing its editor.
+- Added an opt-in macOS window-order check; manual testing verified cross-Desktop summon and cold-start launch on the current build.
+- Removed the static green marker beside the date because it did not communicate changing date state.
+
 ## 0.3.0-beta.1 - 2026-08-10
 
 - First public Beta.
