@@ -1,6 +1,6 @@
 # Daily Note Window
 
-> 把 Obsidian Daily Note 变成一个可以随时召回的轻量 macOS 浮动窗口。
+> Turn your Obsidian Daily Note into a lightweight macOS floating window you can bring back at any time.
 
 [![Beta](https://img.shields.io/badge/status-beta-f05a5a)](https://github.com/Nar101/Daily-Note-Window/releases)
 [![CI](https://github.com/Nar101/Daily-Note-Window/actions/workflows/ci.yml/badge.svg)](https://github.com/Nar101/Daily-Note-Window/actions/workflows/ci.yml)
@@ -11,25 +11,25 @@
   <img src="docs/assets/daily-note-window-hero.png" width="720" alt="Daily Note Window showing a privacy-safe demo note">
 </p>
 
-Daily Note Window 保留 Obsidian 原生 Markdown 编辑能力，同时提供一个接近 Raycast 的轻量入口：双击 `Option` 显示或隐藏今日日记。
+Daily Note Window keeps Obsidian's native Markdown editing capabilities while offering a lightweight, Raycast-like entry point: double-tap `Option` to show or hide today's note.
 
-## 特性
+## Features
 
-- 双击 `Option` 全局显示/隐藏。
-- 直接编辑真实 Daily Note Markdown 文件，不建立第二份数据。
-- 复用 Obsidian 原生编辑器：标题折叠、任务列表、图片、链接、快捷键和插件能力保持一致。
-- 上一天、下一天，点击日期回到今天。
-- 置顶、局部深浅色和可调整窗口。
-- 从其他 macOS Space 召回，不改变原显示器和窗口尺寸。
-- 最小化和恢复时显式保持 Daily Note 窗口无父窗口关系。
+- Double-tap `Option` anywhere to show or hide the window.
+- Edit the actual Daily Note Markdown file directly—no second copy of your data.
+- Use Obsidian's native editor, including heading folding, task lists, images, links, shortcuts, and plugin features.
+- Go to the previous or next day; click the date to return to today.
+- Pin the window on top, switch its light or dark appearance independently, and resize it.
+- Bring it back from another macOS Space without changing its display or size.
+- Keep the Daily Note window independent of other Obsidian windows when minimizing or restoring it.
 
-## 它不是什么
+## What it isn't
 
-Daily Note Window 不是一款独立 Markdown 编辑器，也不是快捷摘录输入框。它是一款 **Obsidian-powered macOS utility**：
+Daily Note Window isn't a standalone Markdown editor or a quick-capture text box. It's an **Obsidian-powered macOS utility**:
 
-- Obsidian 插件负责打开并复用原生 `MarkdownView`。
-- 轻量 macOS Launcher 负责全局双击 `Option` 和唤起 Obsidian。
-- Markdown 文件始终是唯一真相源。
+- The Obsidian plugin opens and reuses a native `MarkdownView`.
+- The lightweight macOS Launcher handles the global double-tap `Option` shortcut and launches Obsidian when needed.
+- Your Markdown file remains the single source of truth.
 
 ```mermaid
 flowchart LR
@@ -39,28 +39,28 @@ flowchart LR
     D <--> E["Daily Note Markdown file"]
 ```
 
-## Beta 要求
+## Beta requirements
 
-- macOS 14 或更高版本。
-- Obsidian 1.8 或更高版本。
-- 当前 Release 中的 Launcher 为 Apple Silicon (`arm64`) 构建。
-- Launcher 需要“辅助功能”和“输入监听”权限才能识别全局双击 `Option`。
+- macOS 14 or later.
+- Obsidian 1.8 or later.
+- The Launcher in the current release is built for Apple Silicon (`arm64`).
+- To detect a global double-tap of `Option`, the Launcher needs Accessibility and Input Monitoring permissions.
 
-安装、升级、权限与卸载说明见 [docs/INSTALL.md](docs/INSTALL.md)。
+For installation, upgrades, permissions, and uninstallation, see [docs/INSTALL.md](docs/INSTALL.md).
 
-## 已知限制
+## Known limitations
 
-- 编辑窗口运行在 Obsidian 进程中，macOS 台前调度可能仍将它与 Obsidian 归为同一应用组。
-- Beta App 为 ad-hoc 签名，未经 Apple 公证；Gatekeeper 可能需要手动确认。
-- 当前同一时间只支持一个 Vault 占用 Launcher socket；多 Vault 选择尚未产品化。
-- 双击 `Option` 暂时固定，还没有图形化快捷键设置。
-- 未进入 Obsidian 社区插件市场，Beta 需要手动安装。
+- The editing window runs inside Obsidian, so macOS may still group it with Obsidian when switching between apps.
+- The beta app is ad-hoc signed, not notarized by Apple; Gatekeeper may require manual confirmation.
+- Only one vault at a time can use the Launcher socket. Vault selection is not yet supported in the UI.
+- The double-tap `Option` shortcut is currently fixed; there is no graphical shortcut setting.
+- The beta is not in the Obsidian community plugin directory and must be installed manually.
 
-## 隐私
+## Privacy
 
-Daily Note Window 不上传笔记，不包含遥测，不运行网络服务。Launcher 只监听修饰键与“是否形成其他键鼠组合”，不记录键入内容。详见 [PRIVACY.md](PRIVACY.md)。
+Daily Note Window doesn't upload notes, include telemetry, or run a network service. The Launcher listens only for modifier keys and whether another keyboard or mouse combination occurs; it does not record what you type. See [PRIVACY.md](PRIVACY.md).
 
-## 开发
+## Development
 
 ```bash
 npm ci
@@ -70,14 +70,14 @@ swift test
 ./scripts/package-release.sh
 ```
 
-详细架构与边界见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+For architecture and system boundaries, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
-- 图形化选择 Vault 与快捷键。
-- Developer ID 签名、公证和更友好的安装器。
-- Intel/Universal 构建与更完整的多显示器回归。
-- 根据 Beta 反馈决定是否提交 Obsidian 社区插件市场。
+- Graphical vault and shortcut selection.
+- Developer ID signing, notarization, and an easier installer.
+- Intel/Universal builds and more complete multi-display testing.
+- Decide whether to submit to the Obsidian community plugin directory based on beta feedback.
 
 ## License
 
